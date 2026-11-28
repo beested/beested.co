@@ -9,7 +9,8 @@
 <style>
   html, body { margin: 0; background: #060709; color: #9ca3af; }
   body.video { overflow: hidden; }
-  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+           -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   #scroll { position: relative; pointer-events: none; }
   .ui { position: fixed; font: 12px/1.4 ui-monospace, Consolas, monospace; letter-spacing: .14em; user-select: none;
         transition: opacity .5s; pointer-events: none; }
@@ -60,7 +61,7 @@ const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 const isTouch = matchMedia("(pointer: coarse)").matches;
 let scenes = [], dpr = 1, ratio = 0.55, pairs = new Map();
 if (VIDEO) document.body.classList.add("video");
-document.getElementById("lenshint").textContent = isTouch ? "toque na foto: a foto de verdade" : "passe o mouse: a foto de verdade";
+document.getElementById("lenshint").textContent = isTouch ? "segure na foto e arraste" : "passe o mouse: a foto de verdade";
 
 function hash(x, y, k) {
   let h = (x * 374761393 + y * 668265263 + k * 2147483647) | 0;
@@ -294,7 +295,7 @@ function updateUI(seg, u) {
   $("cap").style.opacity = foto ? 1 : 0;
   if (foto) { $("num").textContent = `0${seg.i} / 04`; $("tit").textContent = sc.titulo; }
   $("hint").style.opacity = u < 0.25 ? 1 : 0;
-  $("lenshint").style.opacity = foto && seg.i === 1 ? 1 : 0;
+  $("lenshint").style.opacity = foto && (seg.i === 1 || isTouch) ? 1 : 0;
   $("prog").firstElementChild.style.height = `${clamp(u / (TOTAL - 0.01), 0, 1) * 100}%`;
 }
 
@@ -308,17 +309,47 @@ async function init() {
 
   let su = scrollY / innerHeight;
   const lens = { x: 0, y: 0, r: 0, until: 0 };
-  const R = () => Math.min(cv.width, cv.height) * (isTouch ? 0.22 : 0.15);
+  const R = () => Math.min(cv.width, cv.height) * (isTouch ? 0.25 : 0.15);
   addEventListener("pointermove", e => {
     if (e.pointerType === "touch") return;
     lens.x = e.clientX * dpr; lens.y = e.clientY * dpr; lens.until = Infinity;
   });
   document.documentElement.addEventListener("pointerleave", () => lens.until = 0);
-  addEventListener("pointerdown", e => {
-    if (e.pointerType !== "touch") return;
-    lens.x = e.clientX * dpr; lens.y = e.clientY * dpr; lens.until = performance.now() + 1800;
-  });
   addEventListener("resize", layout);
+
+  // celular: segurar o dedo parado por um instante liga a lanterna, que fica acima do dedo
+  // (para o dedo não cobrir) e segue o arraste; enquanto segura, a página não rola
+  const touch = { holding: false, timer: 0, sx: 0, sy: 0, x: 0, y: 0 };
+  const fingerToLens = () => ({ x: touch.x * dpr, y: touch.y * dpr - R() * 1.15 });
+  cv.addEventListener("touchstart", e => {
+    const t = e.touches[0];
+    touch.sx = touch.x = t.clientX; touch.sy = touch.y = t.clientY;
+    clearTimeout(touch.timer);
+    touch.timer = setTimeout(() => { touch.holding = true; navigator.vibrate?.(8); }, 220);
+  }, { passive: true });
+  cv.addEventListener("touchmove", e => {
+    const t = e.touches[0];
+    touch.x = t.clientX; touch.y = t.clientY;
+    if (touch.holding) { e.preventDefault(); return; }
+    if (Math.hypot(touch.x - touch.sx, touch.y - touch.sy) > 10) clearTimeout(touch.timer); // é rolagem
+  }, { passive: false });
+  const release = () => { clearTimeout(touch.timer); touch.holding = false; };
+  cv.addEventListener("touchend", release);
+  cv.addEventListener("touchcancel", release);
+  cv.addEventListener("contextmenu", e => e.preventDefault());
+
+  // sem dedo: a lanterna passeia sozinha pela foto parada, devagar
+  let holdSeg = null, holdT0 = 0;
+  function autoLens(seg, t) {
+    if (seg !== holdSeg) { holdSeg = seg; holdT0 = t; }
+    const sc = scenes[seg.i], k = t - holdT0;
+    if (k < 0.9) return null;                       // espera a foto assentar
+    const w = sc.cols * sc.cw, h = sc.rows * sc.ch;
+    return {
+      x: sc.ox + w * (0.5 + 0.3 * Math.sin(k * 0.42 + seg.i)),
+      y: sc.oy + h * (0.45 + 0.27 * Math.sin(k * 0.29 + seg.i * 2.1)),
+    };
+  }
 
   // loop: a última cena é a mesma frase da abertura; ao chegar nela, volta para o começo sem emenda
   const LOOP_AT = SEG[SEG.length - 1].u0;
@@ -330,7 +361,18 @@ async function init() {
     }
     su += (u - su) * 0.14;                      // rolagem suavizada
     if (Math.abs(u - su) < 1e-4) su = u;
-    const target = performance.now() < lens.until ? R() : 0;
+    let target = 0;
+    if (isTouch) {
+      const seg = segAt(su), foto = seg.kind === "hold" && !scenes[seg.i].texto;
+      let goal = null;
+      if (foto && touch.holding) { goal = fingerToLens(); target = R(); }
+      else if (foto) { goal = autoLens(seg, (now || 0) / 1000); target = goal ? R() * 0.8 : 0; }
+      if (goal) {
+        if (lens.r < 2) { lens.x = goal.x; lens.y = goal.y; }   // nasce já no lugar
+        const f = touch.holding ? 0.45 : 0.08;                  // segue o dedo rápido, passeia devagar
+        lens.x += (goal.x - lens.x) * f; lens.y += (goal.y - lens.y) * f;
+      }
+    } else if (performance.now() < lens.until) target = R();
     lens.r += (target - lens.r) * 0.15;
     updateUI(render(su, (now || 0) / 1000, lens), su);
     requestAnimationFrame(loop);
