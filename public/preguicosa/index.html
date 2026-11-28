@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<base href="/preguicosa/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tu é muito preguiçosa meu</title>
+<meta name="description" content="Fotos reescritas em caracteres.">
+<style>
+  html, body { margin: 0; background: #060709; color: #9ca3af; }
+  body.video { overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #scroll { position: relative; pointer-events: none; }
+  .ui { position: fixed; font: 12px/1.4 ui-monospace, Consolas, monospace; letter-spacing: .14em; user-select: none;
+        transition: opacity .5s; pointer-events: none; }
+  #cap { left: 20px; bottom: 16px; opacity: 0; }
+  #cap b { color: #f3f4f6; font-weight: 600; margin-right: 10px; }
+  #hint { left: 50%; bottom: 22px; transform: translateX(-50%); text-align: center; white-space: nowrap; color: #6b7280; }
+  #hint i { display: block; font-style: normal; margin-top: 4px; animation: bob 1.6s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(5px); } }
+  #lenshint { right: 20px; bottom: 16px; color: #4b5563; opacity: 0; }
+  #prog { right: 10px; top: 50%; height: 120px; width: 2px; transform: translateY(-50%); background: #1f2329; }
+  #prog div { width: 100%; background: #9ca3af; height: 0; }
+  @media (max-width: 600px) { #lenshint { left: 20px; right: auto; bottom: 40px; } }
+  body.video .ui { transition: none; }
+  body.video .ui:not(#cap) { display: none; }
+  body.video #cap { left: 0; right: 0; bottom: 230px; text-align: center; font-size: 30px; letter-spacing: .2em; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="scroll"></div>
+<div class="ui" id="cap"><b id="num"></b><span id="tit"></span></div>
+<div class="ui" id="hint">role para acordar<i>↓</i></div>
+<div class="ui" id="lenshint"></div>
+<div class="ui" id="prog"><div></div></div>
+<script>
+// ---------- configuração ----------
+const TEXTO = ["tu é muito", "preguiçosa", "meu"];
+const VIDEO = new URLSearchParams(location.search).has("video");
+// em tela vertical (celular em pé e o vídeo) usa os recortes verticais
+const VERTICAL = VIDEO || innerHeight > innerWidth * 1.1;
+const FILES = [1, 2, 3, 4].map(i => `data/${VERTICAL ? "v/" : ""}arte${i}.json`);
+const SCRAMBLE = ".,:;-~=+ox*%#&@";
+const BG = "#060709";
+// roteiro em "telas" de rolagem: parada na cena i, depois voo até a próxima
+const HOLD = [0.6, 1, 1, 1, 1, 1.1];   // texto, 4 fotos, texto de novo
+const MORPH = 1.3;
+const BUDGET = 7000;     // caracteres voando por quadro
+const SEG = [];
+{ let u = 0;
+  for (let i = 0; i < HOLD.length; i++) {
+    SEG.push({ kind: "hold", i, u0: u, u1: u += HOLD[i] });
+    if (i < HOLD.length - 1) SEG.push({ kind: "morph", a: i, b: i + 1, u0: u, u1: u += MORPH });
+  }
+}
+const TOTAL = SEG[SEG.length - 1].u1;
+
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const isTouch = matchMedia("(pointer: coarse)").matches;
+let scenes = [], dpr = 1, ratio = 0.55, pairs = new Map();
+if (VIDEO) document.body.classList.add("video");
+document.getElementById("lenshint").textContent = isTouch ? "toque na foto: a foto de verdade" : "passe o mouse: a foto de verdade";
+
+function hash(x, y, k) {
+  let h = (x * 374761393 + y * 668265263 + k * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// ---------- cenas ----------
+function decode(a, id) {
+  const bin = atob(a.cores), css = new Array(a.cols * a.rows);
+  for (let i = 0; i < css.length; i++)
+    css[i] = `rgb(${bin.charCodeAt(i * 3)},${bin.charCodeAt(i * 3 + 1)},${bin.charCodeAt(i * 3 + 2)})`;
+  const img = new Image(); img.src = a.foto;
+  return { id, titulo: a.titulo, cols: a.cols, rows: a.rows, linhas: a.linhas, css, img, crop: a.crop };
+}
+
+// texto rasterizado: cada célula vira um caractere conforme a cobertura
+function makeTexto(id) {
+  const portrait = cv.height > cv.width;
+  const cols = VIDEO ? 96 : portrait ? 84 : 120;
+  const rows = Math.round(cols * (cv.height / cv.width) * ratio * 0.92);
+  const S = 8, r = document.createElement("canvas");
+  r.width = cols * S; r.height = Math.round(rows * S / ratio);
+  const g = r.getContext("2d", { willReadFrequently: true });
+  const cellH = r.height / rows;
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+  let size = r.width;
+  const fit = () => { g.font = `900 ${size}px Georgia, "Times New Roman", serif`; return Math.max(...TEXTO.map(l => g.measureText(l).width)); };
+  while (fit() > r.width * (portrait ? 0.92 : 0.78)) size *= 0.97;
+  size = Math.min(size, r.height * 0.23); fit();
+  // um pouco abaixo do centro: o espaço de cima é por onde o zzz sobe
+  const top = r.height / 2 - (TEXTO.length - 1) * size / 2 + size * 0.25;
+  TEXTO.forEach((l, i) => g.fillText(l, r.width / 2, top + i * size));
+  const d = g.getImageData(0, 0, r.width, r.height).data;
+  const linhas = [], css = [], ramp = " .:-=+*#%@";
+  let zx = 0, zy = rows;
+  const line0 = (top + size * 0.5) / cellH;  // última linha de células da primeira linha do texto
+  for (let y = 0; y < rows; y++) {
+    let s = "";
+    for (let x = 0; x < cols; x++) {
+      let a = 0, n = 0;
+      for (let yy = Math.floor(y * cellH); yy < Math.floor((y + 1) * cellH); yy += 2)
+        for (let xx = x * S; xx < (x + 1) * S; xx += 2) { a += d[(yy * r.width + xx) * 4 + 3]; n++; }
+      a /= n * 255;
+      let c = " ", col = "";
+      if (a > 0.04) {
+        c = ramp[Math.min(ramp.length - 1, 1 + Math.floor(a * (ramp.length - 1)))];
+        col = `hsl(${32 - (y / rows) * 40},85%,${48 + a * 22}%)`; // tons do pôr do sol
+        if (y < zy) zy = y;
+        if (y < line0 && x > zx) zx = x;
+      } else if (hash(x, y, 7) < 0.018) {
+        c = hash(x, y, 9) < 0.5 ? "." : "·"; col = "hsl(225,20%,30%)"; // poeira de estrelas
+      }
+      s += c; css.push(col);
+    }
+    linhas.push(s);
+  }
+  return { id, texto: true, titulo: "", cols, rows, linhas, css, zx, zy };
+}
+
+// geometria, arte pré-desenhada (com brilho) e lista de células de cada cena
+function prepare(sc) {
+  const pad = VIDEO ? 0.96 : 0.92;
+  const fs = Math.min(cv.width * pad / (sc.cols * ratio), cv.height * (VIDEO ? 0.78 : 0.86) / sc.rows);
+  sc.fs = fs; sc.cw = fs * ratio; sc.ch = fs;
+  sc.ox = (cv.width - sc.cols * sc.cw) / 2;
+  sc.oy = (cv.height - sc.rows * sc.ch) / 2 - (VIDEO && !sc.texto ? 70 : 0);
+  const off = sc.off || (sc.off = document.createElement("canvas"));
+  off.width = cv.width; off.height = cv.height;
+  const o = off.getContext("2d");
+  o.fillStyle = BG; o.fillRect(0, 0, off.width, off.height);
+  o.font = `bold ${fs}px ui-monospace, Consolas, monospace`; o.textBaseline = "top";
+  o.shadowBlur = fs * 0.6;
+  const idx = [];
+  for (let y = 0; y < sc.rows; y++) for (let x = 0; x < sc.cols; x++) {
+    const c = sc.linhas[y][x];
+    if (c === " ") continue;
+    idx.push(y * sc.cols + x);
+    o.fillStyle = o.shadowColor = sc.css[y * sc.cols + x];
+    o.fillText(c, sc.ox + x * sc.cw, sc.oy + y * sc.ch);
+  }
+  sc.cells = Int32Array.from(idx);
+  sc.px = new Float32Array(idx.length); sc.py = new Float32Array(idx.length);
+  idx.forEach((v, j) => { sc.px[j] = sc.ox + (v % sc.cols) * sc.cw; sc.py[j] = sc.oy + Math.floor(v / sc.cols) * sc.ch; });
+}
+
+function layout() {
+  dpr = VIDEO ? 1 : Math.min(devicePixelRatio || 1, 2);
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  ctx.font = "bold 100px ui-monospace, Consolas, monospace";
+  ratio = ctx.measureText("M").width / 100;
+  if (scenes.length) {
+    scenes[0] = makeTexto(0); scenes[5] = makeTexto(5);
+    scenes.forEach(prepare);
+  }
+  pairs.clear();
+  document.getElementById("scroll").style.height = `${(TOTAL + 1) * 100}vh`;
+}
+
+// para cada célula da cena nova: de qual célula da cena antiga ela sai, quando parte e quanto curva
+function pairing(a, b) {
+  const key = a.id + ">" + b.id;
+  if (pairs.has(key)) return pairs.get(key);
+  // no máximo ~7 mil caracteres voando; o resto da cena nova entra por fusão por baixo
+  const keep = Math.min(1, BUDGET / b.cells.length), list = [];
+  for (let j = 0; j < b.cells.length; j++) if (hash(j, 5, b.id) < keep) list.push(j);
+  const n = list.length, dst = Int32Array.from(list), src = new Int32Array(n), delay = new Float32Array(n), swirl = new Float32Array(n);
+  let y0 = Infinity, y1 = -Infinity;
+  for (const j of list) { y0 = Math.min(y0, b.py[j]); y1 = Math.max(y1, b.py[j]); }
+  for (let q = 0; q < n; q++) {
+    const j = dst[q];
+    src[q] = Math.floor(hash(j, 11, b.id) * a.cells.length);
+    delay[q] = 0.3 * (b.py[j] - y0) / Math.max(1, y1 - y0) + 0.12 * hash(j, 13, b.id);
+    swirl[q] = (hash(j, 17, b.id) - 0.5) * 0.9;
+  }
+  const p = { dst, src, delay, swirl, full: keep === 1 };
+  pairs.set(key, p);
+  return p;
+}
+
+// ---------- desenho: função pura de (u, t, lente) ----------
+function cellScramble(sc, x, y, k) {
+  const px = sc.ox + x * sc.cw, py = sc.oy + y * sc.ch;
+  ctx.fillStyle = BG; ctx.fillRect(px, py, sc.cw + 1, sc.ch + 1);
+  const base = Math.max(0, SCRAMBLE.indexOf(sc.linhas[y][x]));
+  const j = clamp(base + Math.round((hash(x, y, k) - 0.5) * 3), 0, SCRAMBLE.length - 1);
+  ctx.shadowBlur = sc.fs * 0.6;
+  ctx.fillStyle = ctx.shadowColor = sc.css[y * sc.cols + x];
+  ctx.fillText(SCRAMBLE[j], px, py);
+  ctx.shadowBlur = 0;
+}
+
+function drawMorph(a, b, m) {
+  const { dst, src, delay, swirl, full } = pairing(a, b);
+  // a cena antiga se apaga por baixo enquanto os caracteres saem dela
+  ctx.globalAlpha = 1 - smooth(0.0, 0.5, m);
+  ctx.drawImage(a.off, 0, 0);
+  // a cena nova vai se firmando por baixo (quando nem todo caractere voa)
+  if (!full) { ctx.globalAlpha = smooth(0.45, 1, m); ctx.drawImage(b.off, 0, 0); }
+  ctx.globalAlpha = 1;
+  const span = 0.55;
+  for (let q = 0; q < dst.length; q++) {
+    const s = src[q], j = dst[q];
+    const e = ease(clamp((m - delay[q]) / span, 0, 1));
+    const ax = a.px[s], ay = a.py[s], bx = b.px[j], by = b.py[j];
+    const dx = bx - ax, dy = by - ay;
+    const bend = Math.sin(Math.PI * e) * swirl[q];
+    const x = ax + dx * e - dy * bend, y = ay + dy * e + dx * bend;
+    const w = a.cw + (b.cw - a.cw) * e, h = a.ch + (b.ch - a.ch) * e;
+    if (e < 0.5) ctx.drawImage(a.off, ax, ay, a.cw, a.ch, x, y, w, h);
+    else ctx.drawImage(b.off, bx, by, b.cw, b.ch, x, y, w, h);
+  }
+}
+
+// lanterna: a foto de verdade aparece por baixo do ASCII, com borda suave
+const lc = document.createElement("canvas"), lctx = lc.getContext("2d");
+function drawLens(sc, lx, ly, R) {
+  if (!sc.img || !sc.img.complete || R < 2) return;
+  const D = Math.ceil(R * 2);
+  if (lc.width !== D) { lc.width = lc.height = D; }
+  lctx.globalCompositeOperation = "source-over";
+  lctx.clearRect(0, 0, D, D);
+  const im = sc.img, [c0, c1, c2, c3] = sc.crop;
+  const sx = c0 * im.naturalWidth, sy = c1 * im.naturalHeight, sw = (c2 - c0) * im.naturalWidth, sh = (c3 - c1) * im.naturalHeight;
+  lctx.drawImage(im, sx, sy, sw, sh, sc.ox - (lx - R), sc.oy - (ly - R), sc.cols * sc.cw, sc.rows * sc.ch);
+  lctx.globalCompositeOperation = "destination-in";
+  const g = lctx.createRadialGradient(R, R, R * 0.55, R, R, R);
+  g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)");
+  lctx.fillStyle = g; lctx.fillRect(0, 0, D, D);
+  ctx.drawImage(lc, lx - R, ly - R);
+}
+
+// zzz em ASCII: três letras em escada, feitas de caracteres, que aparecem uma a uma e se desfazem
+const ZZZ = [
+  { dx: 0, dy: -4, g: ["zzzz", "  z ", " z  ", "zzzz"] },
+  { dx: 6, dy: -7, g: ["zzzzz", "   z ", "  z  ", " z   ", "zzzzz"] },
+  { dx: 13, dy: -10, g: ["ZZZZZZZ", "     Z ", "    Z  ", "   Z   ", "  Z    ", " Z     ", "ZZZZZZZ"] },
+];
+function drawZzz(t, sc) {
+  ctx.font = `bold ${sc.fs}px ui-monospace, Consolas, monospace`;
+  ctx.textBaseline = "top";
+  ctx.shadowBlur = sc.fs * 0.6;
+  const ph = (t % 3.6) / 3.6;                      // um ciclo a cada 3,6 s
+  const ax = Math.min(sc.zx + 2, sc.cols - 21), ay = Math.max(11, sc.zy + 1);
+  ZZZ.forEach((z, i) => {
+    const on = smooth(0.08 + i * 0.16, 0.16 + i * 0.16, ph) * (1 - smooth(0.74, 0.94, ph));
+    z.g.forEach((row, y) => [...row].forEach((c, x) => {
+      if (c === " " || hash(x + i * 9, y, 3) > on) return;  // nasce e some caractere por caractere
+      ctx.fillStyle = ctx.shadowColor = `hsl(${30 + i * 6},85%,${62 + i * 4}%)`;
+      ctx.fillText(c, sc.ox + (ax + z.dx + x) * sc.cw, sc.oy + (ay + z.dy + y) * sc.ch);
+    }));
+  });
+  ctx.shadowBlur = 0;
+}
+
+function segAt(u) {
+  u = clamp(u, 0, TOTAL - 1e-6);
+  return SEG.find(s => u >= s.u0 && u < s.u1) || SEG[SEG.length - 1];
+}
+
+function render(u, t, lens) {
+  const seg = segAt(u), k = Math.floor(t * 18);
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.textBaseline = "top";
+  if (seg.kind === "morph") {
+    drawMorph(scenes[seg.a], scenes[seg.b], (u - seg.u0) / (seg.u1 - seg.u0));
+  } else {
+    const sc = scenes[seg.i];
+    ctx.drawImage(sc.off, 0, 0);
+    ctx.font = `bold ${sc.fs}px ui-monospace, Consolas, monospace`;
+    // respiração: alguns caracteres trocam sozinhos o tempo todo
+    const n = Math.floor(sc.cells.length * 0.004);
+    for (let i = 0; i < n; i++) {
+      const v = sc.cells[(hash(i, 1, k) * sc.cells.length) | 0];
+      cellScramble(sc, v % sc.cols, Math.floor(v / sc.cols), k + i);
+    }
+    if (!sc.texto && lens && lens.r > 1) drawLens(sc, lens.x, lens.y, lens.r);
+    if (sc.texto) drawZzz(t, sc);
+  }
+  return seg;
+}
+
+// ---------- interface ----------
+const $ = id => document.getElementById(id);
+function updateUI(seg, u) {
+  const sc = seg.kind === "hold" ? scenes[seg.i] : null;
+  const foto = sc && !sc.texto;
+  $("cap").style.opacity = foto ? 1 : 0;
+  if (foto) { $("num").textContent = `0${seg.i} / 04`; $("tit").textContent = sc.titulo; }
+  $("hint").style.opacity = u < 0.25 ? 1 : 0;
+  $("lenshint").style.opacity = foto && seg.i === 1 ? 1 : 0;
+  $("prog").firstElementChild.style.height = `${clamp(u / (TOTAL - 0.01), 0, 1) * 100}%`;
+}
+
+async function init() {
+  const list = await Promise.all(FILES.map(f => fetch(f).then(r => r.json())));
+  layout();
+  scenes = [makeTexto(0), ...list.map((a, i) => decode(a, i + 1)), makeTexto(5)];
+  scenes.forEach(prepare);
+  await Promise.all(scenes.filter(s => s.img).map(s => s.img.decode().catch(() => {})));
+  if (VIDEO) { window.ready = true; return; }
+
+  let su = scrollY / innerHeight;
+  const lens = { x: 0, y: 0, r: 0, until: 0 };
+  const R = () => Math.min(cv.width, cv.height) * (isTouch ? 0.22 : 0.15);
+  addEventListener("pointermove", e => {
+    if (e.pointerType === "touch") return;
+    lens.x = e.clientX * dpr; lens.y = e.clientY * dpr; lens.until = Infinity;
+  });
+  document.documentElement.addEventListener("pointerleave", () => lens.until = 0);
+  addEventListener("pointerdown", e => {
+    if (e.pointerType !== "touch") return;
+    lens.x = e.clientX * dpr; lens.y = e.clientY * dpr; lens.until = performance.now() + 1800;
+  });
+  addEventListener("resize", layout);
+
+  // loop: a última cena é a mesma frase da abertura; ao chegar nela, volta para o começo sem emenda
+  const LOOP_AT = SEG[SEG.length - 1].u0;
+  (function loop(now) {
+    let u = scrollY / innerHeight;
+    if (u >= LOOP_AT + 0.25) {
+      u -= LOOP_AT; su -= LOOP_AT;
+      scrollTo({ top: u * innerHeight, behavior: "instant" });
+    }
+    su += (u - su) * 0.14;                      // rolagem suavizada
+    if (Math.abs(u - su) < 1e-4) su = u;
+    const target = performance.now() < lens.until ? R() : 0;
+    lens.r += (target - lens.r) * 0.15;
+    updateUI(render(su, (now || 0) / 1000, lens), su);
+    requestAnimationFrame(loop);
+  })();
+}
+
+// ---------- modo vídeo: o roteiro de rolagem vira tempo ----------
+window.DURATION = 23;
+// momentos de cada voo no vídeo (início e chegada), para a trilha sincronizar
+window.CUES = SEG.filter(g => g.kind === "morph").map(g => ({
+  start: g.u0 / TOTAL * window.DURATION, land: (g.u0 + 0.75 * MORPH) / TOTAL * window.DURATION }));
+window.seek = t => {
+  const u = t / window.DURATION * TOTAL;
+  updateUI(render(u, t, null), u);
+};
+
+init();
+</script>
+</body>
+</html>

@@ -14,6 +14,13 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // página estática em public/preguicosa (arte ASCII)
+  if (pathname === '/preguicosa' || pathname === '/preguicosa/') {
+    const url = request.nextUrl.clone();
+    url.pathname = '/preguicosa/index.html';
+    return NextResponse.rewrite(url);
+  }
+
   if (pathname === '/') {
     const url = request.nextUrl.clone();
     url.pathname = '/home';
