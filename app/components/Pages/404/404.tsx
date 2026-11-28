@@ -1,132 +1,151 @@
 'use client';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Separator } from '@/components/ui/separator';
-import { RotateCcw, Sparkles } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import FooterText from '../../footer-text/footer-text';
 import PageContainer from '../../page-container/page-container';
 
+// "404" desenhado em pixels; cada pixel vira 2 caracteres (caractere é mais alto que largo)
+const DIGITOS: Record<string, string[]> = {
+  '4': ['#...#', '#...#', '#...#', '#####', '....#', '....#', '....#'],
+  '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
+};
+const TEXTO = '404';
+const CHEIO = '@%#&';
+const RUIDO = '.,:;-~=+*x';
+const ROWS = 7;
+
+// grade: true = parte do número
+const GRADE: boolean[][] = Array.from({ length: ROWS }, (_, y) =>
+  [...TEXTO].flatMap((d, i) => {
+    const linha = [...DIGITOS[d][y]].flatMap((p) => [p === '#', p === '#']);
+    return i < TEXTO.length - 1 ? [...linha, false, false, false] : linha;
+  })
+);
+const COLS = GRADE[0].length;
+
+const sorteia = (s: string) => s[Math.floor(Math.random() * s.length)];
+
 export default function NotFound() {
   const router = useRouter();
-
-  const [animationPhase, setAnimationPhase] = useState(0);
+  const [rota, setRota] = useState('');
+  const celulas = useRef<(HTMLSpanElement | null)[]>([]);
+  const pre = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
-    // Animação sequencial
-    const timers = [
-      setTimeout(() => setAnimationPhase(1), 300),
-      setTimeout(() => setAnimationPhase(2), 600),
-      setTimeout(() => setAnimationPhase(3), 900),
-    ];
+    setRota(window.location.pathname);
 
-    return () => timers.forEach(clearTimeout);
+    // o número aparece embaralhado e vai assentando da esquerda para a direita
+    const inicio = performance.now();
+    let mouse: { x: number; y: number } | null = null;
+    let raf = 0;
+    let ultimo = 0;
+
+    const onMove = (e: PointerEvent) => {
+      const r = pre.current?.getBoundingClientRect();
+      if (!r) return;
+      mouse = {
+        x: ((e.clientX - r.left) / r.width) * COLS,
+        y: ((e.clientY - r.top) / r.height) * ROWS,
+      };
+    };
+    const onLeave = () => (mouse = null);
+    window.addEventListener('pointermove', onMove);
+    document.documentElement.addEventListener('pointerleave', onLeave);
+
+    const tick = (agora: number) => {
+      raf = requestAnimationFrame(tick);
+      if (agora - ultimo < 55) return; // ~18 trocas por segundo
+      ultimo = agora;
+      const t = (agora - inicio) / 1000;
+      for (let y = 0; y < ROWS; y++)
+        for (let x = 0; x < COLS; x++) {
+          const el = celulas.current[y * COLS + x];
+          if (!el) continue;
+          const cheio = GRADE[y][x];
+          const assentou = t > 0.25 + (x / COLS) * 0.9;
+          const perto = mouse && Math.hypot((x - mouse.x) / 2, y - mouse.y) < 2.6;
+          if (!assentou || (perto && Math.random() < 0.7)) {
+            el.textContent = cheio ? sorteia(CHEIO + RUIDO) : Math.random() < 0.35 ? sorteia(RUIDO) : ' ';
+          } else if (cheio) {
+            if (el.dataset.c === undefined || Math.random() < 0.01) el.dataset.c = sorteia(CHEIO);
+            el.textContent = el.dataset.c;
+          } else {
+            // poeira de fundo, bem discreta
+            if (el.dataset.c === undefined || Math.random() < 0.004) el.dataset.c = Math.random() < 0.06 ? '·' : ' ';
+            el.textContent = el.dataset.c;
+          }
+        }
+    };
+    raf = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', onMove);
+      document.documentElement.removeEventListener('pointerleave', onLeave);
+    };
   }, []);
-
-  const handleBack = () => {
-    router.back();
-  };
 
   return (
     <PageContainer>
-      <div className="flex flex-col items-center justify-center min-h-[70vh] space-y-8 px-4">
-        <div
-          className={`relative group transition-all duration-700 ${
-            animationPhase >= 1 ? 'animate-fadeInUp opacity-100' : 'opacity-0'
-          }`}
+      <div className="flex min-h-[78vh] flex-col justify-center px-4">
+        <pre
+          ref={pre}
+          aria-label="404"
+          className="select-none font-mono font-bold leading-[1.05] text-[clamp(10px,3.4vw,20px)] text-neutral-200"
         >
-          <div className="relative animate-float">
-            <h1 className="text-8xl md:text-9xl font-black text-transparent bg-clip-text bg-gradient-to-r from-purple-600 via-pink-600 to-blue-600 select-none relative z-10 hover:scale-110 transition-transform duration-300 animate-bounce-slow">
-              404
-            </h1>
-          </div>
-
-          <div className="absolute inset-0 text-8xl md:text-9xl font-black text-purple-300 opacity-20 animate-pulse-slow blur-sm">
-            404
-          </div>
-          <div className="absolute inset-0 text-8xl md:text-9xl font-black text-pink-300 opacity-10 animate-ping blur-lg">
-            404
-          </div>
-
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <div
-              key={i}
-              className={`absolute w-2 h-2 rounded-full animate-float opacity-60 ${
-                i % 3 === 0
-                  ? 'bg-purple-400 -top-4 -left-4'
-                  : i % 3 === 1
-                  ? 'bg-pink-400 -top-6 right-8'
-                  : 'bg-blue-400 top-12 -right-6'
-              }`}
-              style={{
-                animationDelay: `${i * 0.3}s`,
-                animationDuration: `${2 + i * 0.2}s`,
-              }}
-            />
-          ))}
-        </div>
-
-        <div
-          className={`w-full max-w-xl transition-all duration-700 delay-300 ${
-            animationPhase >= 2
-              ? 'animate-fadeInUp opacity-100 translate-y-0'
-              : 'opacity-0 translate-y-4'
-          }`}
-        >
-          <Card className="border-0 shadow-2xl bg-gradient-to-br from-white/90 to-gray-50/90 dark:from-gray-900/90 dark:to-gray-800/90 backdrop-blur-sm hover:shadow-3xl transition-all duration-300">
-            <CardContent className="p-8 text-center space-y-6">
-              <div className="flex justify-center">
-                <Badge
-                  variant="secondary"
-                  className="text-lg px-4 py-2 bg-gradient-to-r from-purple-100 to-pink-100 dark:from-purple-900/40 dark:to-pink-900/40"
+          {GRADE.map((linha, y) => (
+            <div key={y} className="whitespace-pre">
+              {linha.map((cheio, x) => (
+                <span
+                  key={x}
+                  ref={(el) => {
+                    celulas.current[y * COLS + x] = el;
+                  }}
+                  className={cheio ? '' : 'text-neutral-600'}
                 >
-                  <Sparkles className="w-4 h-4 mr-2 animate-spin-slow" />
-                  Erro 404
-                </Badge>
-              </div>
+                  {' '}
+                </span>
+              ))}
+            </div>
+          ))}
+        </pre>
 
-              <div className="space-y-4">
-                <h2 className="text-3xl md:text-4xl font-bold text-gray-800 dark:text-gray-200 animate-pulse">
-                  Tá procurando o que? 🤔
-                </h2>
-
-                <Separator className="my-4" />
-
-                <div className="space-y-3">
-                  <p className="text-lg md:text-xl text-gray-600 dark:text-gray-400 leading-relaxed">
-                    Eu já imaginava que algum engraçadinho ia tentar acessar uma
-                    rota que não existe.
-                  </p>
-                  <p className="text-base md:text-lg text-gray-500 dark:text-gray-500">
-                    Volta pra home que o importante tá lá 🚀
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+        <div className="mt-8 font-mono text-sm text-muted-foreground">
+          <p>
+            <span className="text-neutral-500">$</span> GET{' '}
+            <span className="text-neutral-200">{rota || '/'}</span>
+          </p>
+          <p>
+            <span className="text-neutral-500">→</span> 404, essa rota não existe
+            <span className="ml-1 inline-block h-[1.1em] w-[0.55em] translate-y-[3px] animate-pulse bg-neutral-400" />
+          </p>
         </div>
 
-        <div
-          className={`flex flex-col sm:flex-row items-center gap-4 transition-all duration-700 delay-500 ${
-            animationPhase >= 3
-              ? 'animate-fadeInUp opacity-100 translate-y-0'
-              : 'opacity-0 translate-y-4'
-          }`}
-        >
-          <Button
-            onClick={handleBack}
-            variant="outline"
-            size="lg"
-            className="px-6 cursor-pointer py-6 border-2 border-purple-300 text-purple-600 dark:text-purple-400 dark:border-purple-400 font-semibold rounded-full hover:bg-purple-50 dark:hover:bg-purple-900/20 hover:scale-105 hover:-translate-y-1 transition-all duration-300"
+        <h1 className="mt-10 text-2xl font-bold">Tá procurando o quê?</h1>
+        <p className="mt-2 max-w-md text-muted-foreground font-semibold">
+          Eu já imaginava que algum engraçadinho ia tentar acessar uma rota que
+          não existe. O que importa tá na home.
+        </p>
+
+        <div className="mt-8 flex flex-wrap items-center gap-3">
+          <Link
+            href="/home"
+            className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold transition-colors hover:border-white/25 hover:bg-white/5"
           >
-            <RotateCcw className="w-5 h-5 mr-2 hover:animate-spin" />
-            Voltar
-          </Button>
+            ← Voltar pra home
+          </Link>
+          <button
+            onClick={() => router.back()}
+            className="cursor-pointer px-2 py-3 text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground"
+          >
+            ou voltar pra onde eu tava
+          </button>
         </div>
       </div>
-      <FooterText />
+      <div className="px-4">
+        <FooterText />
+      </div>
     </PageContainer>
   );
 }
