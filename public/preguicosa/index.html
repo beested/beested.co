@@ -42,11 +42,11 @@ const TEXTO = ["tu é muito", "preguiçosa", "meu"];
 const VIDEO = new URLSearchParams(location.search).has("video");
 // em tela vertical (celular em pé e o vídeo) usa os recortes verticais
 const VERTICAL = VIDEO || innerHeight > innerWidth * 1.1;
-const FILES = [1, 2, 3, 4].map(i => `data/${VERTICAL ? "v/" : ""}arte${i}.json`);
+const FILES = [1, 2, 3, 4, 5].map(i => `data/${VERTICAL ? "v/" : ""}arte${i}.json`);
 const SCRAMBLE = ".,:;-~=+ox*%#&@";
 const BG = "#060709";
 // roteiro em "telas" de rolagem: parada na cena i, depois voo até a próxima
-const HOLD = [0.6, 1, 1, 1, 1, 1.1];   // texto, 4 fotos, texto de novo
+const HOLD = [0.6, 1, 1, 1, 1, 1, 1.1];   // texto, 5 fotos, texto de novo
 const MORPH = 1.3;
 const BUDGET = 7000;     // caracteres voando por quadro
 const SEG = [];
@@ -158,7 +158,7 @@ function layout() {
   ctx.font = "bold 100px ui-monospace, Consolas, monospace";
   ratio = ctx.measureText("M").width / 100;
   if (scenes.length) {
-    scenes[0] = makeTexto(0); scenes[5] = makeTexto(5);
+    scenes[0] = makeTexto(0); scenes[6] = makeTexto(6);
     scenes.forEach(prepare);
   }
   pairs.clear();
@@ -311,7 +311,7 @@ function updateUI(seg, u) {
   const sc = seg.kind === "hold" ? scenes[seg.i] : null;
   const foto = sc && !sc.texto;
   $("cap").style.opacity = foto ? 1 : 0;
-  if (foto) { $("num").textContent = `0${seg.i} / 04`; $("tit").textContent = sc.titulo; }
+  if (foto) { $("num").textContent = `0${seg.i} / 05`; $("tit").textContent = sc.titulo; }
   $("hint").style.opacity = u < 0.25 ? 1 : 0;
   $("lenshint").style.opacity = foto && (seg.i === 1 || isTouch) ? 1 : 0;
   $("prog").firstElementChild.style.height = `${clamp(u / (TOTAL - 0.01), 0, 1) * 100}%`;
@@ -320,7 +320,7 @@ function updateUI(seg, u) {
 async function init() {
   const list = await Promise.all(FILES.map(f => fetch(f).then(r => r.json())));
   layout();
-  scenes = [makeTexto(0), ...list.map((a, i) => decode(a, i + 1)), makeTexto(5)];
+  scenes = [makeTexto(0), ...list.map((a, i) => decode(a, i + 1)), makeTexto(6)];
   scenes.forEach(prepare);
   await Promise.all(scenes.filter(s => s.img).map(s => s.img.decode().catch(() => {})));
   if (VIDEO) { window.ready = true; return; }
